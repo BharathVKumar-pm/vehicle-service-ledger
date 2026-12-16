@@ -48,7 +48,7 @@ function checks(inv){const out=[],t=calc(inv);
  if(inv.job_card_date&&inv.invoice_date&&days(inv.job_card_date,inv.invoice_date)<0)out.push(['w','Invoice date is before job card date']);
  return out}
 const counts=inv=>inv.doc_type!=='Proforma'||S.set.include_proforma!==false;
-const companyFromFile=f=>{let n=String(f||'').replace(/\.pdf$/i,'').replace(/pdf$/i,'').replace(/[\d_]+/g,' ').replace(/[-–.]+/g,' ').replace(/\b(P ?LTD|PVT|LTD|LIMITED|PRIVATE)\b/gi,' ').replace(/\s+/g,' ').trim();const k=n.toUpperCase().replace(/[^A-Z]/g,'');if(!k)return '';if(/^PSN/.test(k))return 'PSN Automobiles';return n.replace(/\w\S*/g,w=>w[0].toUpperCase()+w.slice(1).toLowerCase())};
+const companyFromFile=f=>{let n=String(f||'').replace(/\.pdf$/i,'').replace(/^\s*copy of\s+/i,'').replace(/\s*\(\d+\)\s*$/,'').replace(/pdf$/i,'').replace(/[\d_]+/g,' ').replace(/[-–.]+/g,' ').replace(/\b(P ?LTD|PVT|LTD|LIMITED|PRIVATE)\b/gi,' ').replace(/\s+/g,' ').trim();const k=n.toUpperCase().replace(/[^A-Z]/g,'');if(!k)return '';if(/^PSN/.test(k))return 'PSN Automobiles';return n.replace(/\w\S*/g,w=>w[0].toUpperCase()+w.slice(1).toLowerCase())};
 const coOf=i=>i.company||companyFromFile(i.source_file)||i.workshop||'';
 let CO='';try{CO=localStorage.getItem('ledger-co')||''}catch(e){}
 const allInvs=()=>Object.values(S.inv).sort((a,b)=>String(a.invoice_date).localeCompare(String(b.invoice_date))||N(a.odometer)-N(b.odometer));
