@@ -46,7 +46,7 @@ nav a.on,nav a:hover{background:rgba(255,255,255,.14);opacity:1}
 #status{font-size:13px;opacity:.85}
 </style>
 <header><div class="wrap"><h1>Vehicle service ledger</h1>
-<nav id="nav"><a href="#fleet" data-r="fleet">Fleet</a><a href="#invoices" data-r="invoices">Invoices</a><a href="#parts" data-r="parts">Parts &amp; rates</a><a href="#labour" data-r="labour">Labour</a><a href="#gst" data-r="gst">GST</a><a href="#inbox" data-r="inbox">Inbox<span id="inboxn"></span></a><a href="#setup" data-r="setup">Setup</a><a href="#users" data-r="users" id="navusers" hidden>Users</a></nav>
+<nav id="nav"><a href="#fleet" data-r="fleet">Fleet</a><a href="#invoices" data-r="invoices">Invoices</a><a href="#estimates" data-r="estimates">Estimates</a><a href="#parts" data-r="parts">Parts &amp; rates</a><a href="#labour" data-r="labour">Labour</a><a href="#warranty" data-r="warranty">Warranty</a><a href="#fuel" data-r="fuel">Fuel &amp; km</a><a href="#gst" data-r="gst">GST</a><a href="#inbox" data-r="inbox">Inbox<span id="inboxn"></span></a><a href="#setup" data-r="setup">Setup</a><a href="#users" data-r="users" id="navusers" hidden>Users</a></nav>
 <label style="display:flex;align-items:center;gap:6px;font-size:13px">Company<select id="cof" style="width:auto;max-width:240px;padding:6px 8px;font-size:14px;background:#fff;color:#10131a"><option value="">All companies</option></select></label><span id="status">Starting…</span><span class="ub"><button class="hb" id="install" hidden>Install app</button><button class="hb" id="refresh" title="Reload data">Refresh</button><span id="who"></span><button class="hb" id="signout">Sign out</button></span></div></header>
 
 <style>
@@ -55,6 +55,7 @@ nav a.on,nav a:hover{background:rgba(255,255,255,.14);opacity:1}
 .hero .meta{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:10px;font-size:15px;opacity:.92}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:rgba(255,255,255,.18);border-radius:10px;overflow:hidden;margin-top:18px}
 .kpis div{background:var(--band);padding:12px 14px}.kpis b{display:block;font:700 30px/1.1 "Barlow Condensed",sans-serif}.kpis span{font-size:13px;opacity:.85}
+.kpis.lite{background:var(--line);margin-bottom:6px}.kpis.lite div{background:var(--soft);color:var(--ink)}
 .hero svg{display:block;width:100%;margin-top:18px}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:18px 28px}
 .card{border:1px solid var(--line);border-radius:10px;padding:16px}

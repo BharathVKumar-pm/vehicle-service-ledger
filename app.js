@@ -67,6 +67,7 @@ function vstats(reg){const L=vehInvs(reg),C=L.filter(counts),v=S.veh[slug(reg)]|
  t.cpk=t.kmSpan>0?C.filter(i=>i!==first||C.length===1).reduce((s,i)=>s+calc(i).total,0)/t.kmSpan:null;
  const tats=L.map(i=>days(i.job_card_date,i.invoice_date)).filter(x=>x!=null&&x>=0);t.tat=tats.length?tats.reduce((a,b)=>a+b,0)/tats.length:null;
  t.estOdo=last&&t.kmDay?Math.round(N(last.odometer)+t.kmDay*Math.max(0,days(last.invoice_date,today()))):last?N(last.odometer):null;
+ {const kd=kmPerDay(reg),R=readings(reg),lr=R[R.length-1];if(kd!=null)t.kmDay=kd;if(lr&&(!last||lr.odo>=N(last.odometer)))t.estOdo=Math.round(lr.odo+(t.kmDay||0)*Math.max(0,days(lr.date,today())))}
  const pmsKm=N(v.pms_km)||N(S.set.pms_km),pmsDays=N(v.pms_days)||N(S.set.pms_days);const lp=[...L].reverse().find(i=>i.pms);
  t.pms={last:lp,km:pmsKm,days:pmsDays,dueKm:lp&&pmsKm?N(lp.odometer)+pmsKm:null,dueDate:lp&&pmsDays?addDays(lp.invoice_date,pmsDays):null};
  t.open=[];for(const i of L)for(const f of i.findings||[])if(!['Done','Declined'].includes(f.status))t.open.push({...f,inv:i});
@@ -80,17 +81,23 @@ function pmsState(t){const p=t.pms;if(!p.last)return['w','No periodic service ma
 const app=$('#app');
 function route(){route0();if(!canEdit())document.querySelectorAll('a[href="#new"],a[href^="#e-"],#del,#addv,#editv,#sset,#addhere,#x4').forEach(e=>(e.closest('label')||e).remove())}
 function route0(){const h=decodeURIComponent(location.hash.slice(1))||'fleet';if(S.loaded)fillCo();{const n=pendingInbox().length,b=$('#inboxn');if(b){b.textContent=n?' ('+n+')':''}}
- document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',h===a.dataset.r||(h.startsWith('v-')&&a.dataset.r==='fleet')||((h.startsWith('i-')||h.startsWith('e-')||h==='new')&&a.dataset.r==='invoices')));
+ document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',h===a.dataset.r||(h.startsWith('v-')&&a.dataset.r==='fleet')||((h.startsWith('i-')||h.startsWith('e-')||h==='new')&&a.dataset.r==='invoices')||((h.startsWith('s-')||h.startsWith('se-'))&&a.dataset.r==='estimates')));
  document.querySelector('.hero')?.remove();
  if(!S.loaded){app.innerHTML=`<p class="mut" style="padding:40px 0">Opening the ledger…</p>`;return}
- if(h.startsWith('v-'))return viewVehicle(h.slice(2));
- if(h.startsWith('i-'))return viewInvoice(h.slice(2));
+ if(h.startsWith('v-')){viewVehicle(h.slice(2));vehicleExtras(h.slice(2));return}
+ if(h.startsWith('i-')){viewInvoice(h.slice(2));invoiceExtras(h.slice(2));return}
+ if(h.startsWith('s-'))return viewEstimate(h.slice(2));
+ if(h.startsWith('se-')){if(!canEdit()){app.innerHTML='<div class="empty" style="margin-top:24px">Your login can view the ledger but not change it.</div>';return}return editEstimate(h==='se-new'?null:h.slice(3))}
+ if(h==='warranty')return viewWarranty();
+ if(h==='estimates')return viewEstimates();
+ if(h==='fuel')return viewFuel();
+ if(h==='fleet'||!h){viewFleet();fleetExtras();return}
  if((h.startsWith('e-')||h==='new')&&!canEdit()){app.innerHTML='<div class="empty" style="margin-top:24px">Your login can view the ledger but not change it. Ask an admin to make you an editor.</div>';return}
  if(h.startsWith('e-'))return editInvoice(h.slice(2));
  if(h==='new')return editInvoice(null);
  if(h==='users')return viewUsers();
  if(h==='inbox')return viewInbox();
- ({fleet:viewFleet,invoices:viewInvoices,parts:viewParts,labour:viewLabour,gst:viewGst,setup:viewSetup}[h]||viewFleet)();
+ ({fleet:viewFleet,invoices:viewInvoices,parts:viewParts,labour:viewLabour,gst:viewGst,setup:viewSetup}[h]||(()=>{viewFleet();fleetExtras()}))();
  }
 window.addEventListener('hashchange',()=>{if(!S.user)return;if(editing&&!confirmLeave())return;route();scrollTo(0,0)});
 let editing=null;const confirmLeave=()=>{editing=null;return true};
@@ -350,6 +357,220 @@ function editInvoice(no){const src=no?S.inv[no]:null;if(no&&!src){app.innerHTML=
   const r=await rpc('save_invoice',{...D,id:src?src._id:null},'Invoice saved');btn.disabled=false;btn.textContent='Save invoice';if(r==null)return;
   editing=null;D._id=r;if(fromInbox)await sb.from('inbox').update({status:'saved',invoice_id:r,message:'Entered by hand',updated_at:new Date().toISOString()}).eq('id',fromInbox.id);if(src)delete S.inv[slug(src.invoice_no)];S.inv[id]=D;location.hash='i-'+id;refresh()};
 }
+/* =====================================================================
+   Warranty claims · Estimate approval · Fuel & km log
+   ===================================================================== */
+const invById=id=>Object.values(S.inv).find(i=>i._id===id)||null;
+const vehIdOf=reg=>S.veh[slug(reg)]?._id||null;
+const regSet=()=>new Set(vehicles().map(v=>slug(v.reg)));
+const inCo=(reg,company)=>{if(!CO)return true;if(CO.startsWith('w:'))return company?company===CO.slice(2):regSet().has(slug(reg));return regSet().has(slug(reg))};
+const isAccident=i=>/ZS03|ACCIDENT|BODY REPAIR/i.test((i.job_card_type||'')+' '+JC(i.job_card_type));
+const lineDbId=x=>{const n=Number(String(x.id||'').replace(/^L/,''));return isFinite(n)&&n>0?n:null};
+const vOpts=(cur)=>vehicles().map(v=>`<option value="${esc(v.reg)}" ${slug(v.reg)===slug(cur)?'selected':''}>${esc(v.reg)}</option>`).join('');
+const coList=()=>[...new Set(allInvs().map(coOf).filter(Boolean))].sort();
+async function dbDo(p,msg){if(!canEdit()){toast('Your login can view only');return false}if(!navigator.onLine){toast('You are offline. Connect to save.');return false}
+ const {error}=await p;if(error){toast('Could not save: '+error.message);return false}if(msg)toast(msg);return true}
+const btnLink=(href,label,id)=>`<a class="btn" ${id?`id="${id}"`:''} href="${href}" style="display:inline-flex;align-items:center;text-decoration:none">${label}</a>`;
+
+/* ---------- odometer readings from invoices + fuel log ---------- */
+function readings(reg){const R=[];for(const i of allInvs())if(slug(i.reg)===slug(reg)&&N(i.odometer)>0)R.push({date:i.invoice_date,odo:N(i.odometer),src:'visit'});
+ for(const f of S.fuel||[])if(slug(f.reg)===slug(reg)&&N(f.odometer)>0)R.push({date:f.log_date,odo:N(f.odometer),src:'fuel'});
+ return R.sort((a,b)=>String(a.date).localeCompare(String(b.date))||a.odo-b.odo)}
+function kmPerDay(reg){const R=readings(reg);if(R.length<2)return null;const last=R[R.length-1];const from=addDays(last.date,-365);
+ let P=R.filter(r=>r.date>=from);if(P.length<2)P=R;const d=days(P[0].date,last.date);return d>0?(last.odo-P[0].odo)/d:null}
+
+/* ---------- warranty ---------- */
+const WST=['To claim','Submitted','Approved','Part approved','Rejected','Settled','Not claimable'];
+const wstTag=s=>({'To claim':'w',Submitted:'w',Approved:'g','Part approved':'g',Rejected:'r',Settled:'g','Not claimable':''}[s]??'');
+const claims=()=>(S.wc||[]).filter(c=>inCo(c.reg,c.company));
+const openClaim=c=>['To claim','Submitted','Approved','Part approved'].includes(c.status);
+function wtyLeads(){const pm=N(S.set.part_wty_months)||12,pk=N(S.set.part_wty_km)||0,cb=N(S.set.comeback_days)||30;
+ const done=new Set((S.wc||[]).map(c=>c.line_id).filter(Boolean)),out=[];
+ for(const v of vehicles()){const L=vehInvs(v.reg),seen={},lab={};
+  const vw=v.sale_date&&(v.warranty_months||v.warranty_km)?{end:v.warranty_months?addMonths(v.sale_date,v.warranty_months):null,km:N(v.warranty_km)||null}:null;
+  for(const i of L)for(const x of i.items||[]){if(x.cover&&x.cover!=='Paid')continue;const cat=catOf(x),wear=x.kind==='Lube'||/Consumables|Filters/.test(cat);
+   if(x.kind!=='Labour'&&x.code&&!wear){const k=slug(x.code),p=seen[k];
+    if(p){const m=N(p.line.wty_months)||pm,kk=N(p.line.wty_km)||pk;const end=addMonths(p.inv.invoice_date,m),endKm=kk&&N(p.inv.odometer)?N(p.inv.odometer)+kk:null;
+     const within=i.invoice_date<=end&&(!endKm||!N(i.odometer)||N(i.odometer)<=endKm);
+     if(within&&!(isAccident(i)&&(isAccident(p.inv)||/Cabin|Electrical/.test(cat)))){const gk=N(i.odometer)&&N(p.inv.odometer)?N(i.odometer)-N(p.inv.odometer):null;
+      out.push({type:'Part failed again',reg:v.reg,inv:i,line:x,amount:N(x.total),why:`Same part fitted on ${fd(p.inv.invoice_date)}; replaced again ${days(p.inv.invoice_date,i.invoice_date)} days${gk!=null?' and '+km(gk):''} later, inside the ${m}-month part warranty${kk?' / '+km(kk):''}.`,prev:p})}}
+    seen[k]={inv:i,line:x}}
+   if(x.kind==='Labour'&&!i.pms){const k=lineKey(x),p=lab[k];if(p&&p.inv!==i&&days(p.inv.invoice_date,i.invoice_date)<=cb)out.push({type:'Repeat repair',reg:v.reg,inv:i,line:x,amount:N(x.total),why:`Same job done on ${fd(p.inv.invoice_date)}, only ${days(p.inv.invoice_date,i.invoice_date)} days earlier. Ask for the rework free of charge.`,prev:p});lab[k]={inv:i,line:x}}
+   if(vw&&!i.pms&&!isAccident(i)&&!wear&&(!vw.end||i.invoice_date<=vw.end)&&(!vw.km||!N(i.odometer)||N(i.odometer)<=vw.km))
+    out.push({type:'Under vehicle warranty',reg:v.reg,inv:i,line:x,amount:N(x.total),why:`Paid while the vehicle warranty was running (till ${vw.end?fd(vw.end):'—'}${vw.km?' / '+km(vw.km):''}).`})}}
+ const uniq={};for(const o of out){const id=lineDbId(o.line);if(id&&done.has(id))continue;const k=o.inv.invoice_no+'|'+o.line.id;if(!uniq[k])uniq[k]=o}
+ return Object.values(uniq).sort((a,b)=>String(b.inv.invoice_date).localeCompare(String(a.inv.invoice_date)))}
+
+function viewWarranty(){const C=claims(),Ld=wtyLeads(),ed=canEdit();
+ const sum=(arr,k)=>arr.reduce((s,c)=>s+N(c[k]),0);const op=C.filter(openClaim),setl=C.filter(c=>c.status==='Settled');
+ const V=vehicles();
+ app.innerHTML=`<h2>${Ld.length?`${esc(inr0(Ld.reduce((s,o)=>s+o.amount,0)))} worth of possible warranty items`:'Warranty'}</h2>
+ <p class="mut" style="max-width:80ch">The ledger looks for parts that failed again inside their warranty, jobs that had to be redone within ${esc(N(S.set.comeback_days)||30)} days, and anything paid while the vehicle warranty was running. Start a claim for each real one, or mark it not claimable.</p>
+ <div class="kpis lite"><div><b>${op.length}</b><span>Claims open</span></div><div><b>${esc(inr0(sum(C.filter(c=>c.status!=='Not claimable'),'amount_claimed')))}</b><span>Claimed</span></div><div><b>${esc(inr0(sum(C,'amount_approved')))}</b><span>Approved</span></div><div><b>${setl.length}</b><span>Settled</span></div></div>
+ <h3 style="margin-top:22px">Worth checking (${Ld.length})</h3>
+ ${Ld.length?`<div class="scroll"><table class="stack"><thead><tr><th>Invoice</th><th>Vehicle</th><th>Code</th><th>Part / job</th><th>Why</th><th class="n">Paid</th>${ed?'<th></th>':''}</tr></thead><tbody>${Ld.map((o,n)=>`<tr><td><a href="#i-${esc(slug(o.inv.invoice_no))}">${esc(fd(o.inv.invoice_date))}</a> <span class="mut">${esc(o.inv.invoice_no)}</span></td><td>${esc(o.reg)}</td><td>${esc(o.line.code||'—')}</td><td>${esc(o.line.desc)}<br><span class="tag w">${esc(o.type)}</span></td><td style="max-width:42ch;font-size:14px">${esc(o.why)}</td><td class="n"><b>${esc(inr(o.amount))}</b></td>${ed?`<td style="white-space:nowrap"><button class="btn p" data-lead="${n}">Start claim</button> <button class="btn" data-nc="${n}">Not claimable</button></td>`:''}</tr>`).join('')}</tbody></table></div>`:'<div class="empty">Nothing to check right now.</div>'}
+ <h3 style="margin-top:28px">Claims (${C.length})</h3>
+ ${ed?`<div class="toolbar"><button class="btn p" id="newclaim">New claim</button></div>`:''}
+ ${C.length?`<div class="scroll"><table class="stack"><thead><tr><th>Claim date</th><th>Vehicle</th><th>Claim no</th><th>Part / job</th><th>Invoice</th><th class="n">Claimed</th><th class="n">Approved</th><th>Status</th><th class="n">Days open</th>${ed?'<th></th>':''}</tr></thead><tbody>${[...C].sort((a,b)=>String(b.claim_date).localeCompare(String(a.claim_date))).map(c=>{const inv=invById(c.invoice_id);const dOpen=openClaim(c)?days(c.claim_date,today()):(c.settled_date?days(c.claim_date,c.settled_date):null);
+  return `<tr><td>${esc(fd(c.claim_date))}</td><td>${esc(c.reg)}</td><td>${esc(c.claim_no||'—')}</td><td>${esc(c.description)}${c.part_code?` <span class="mut">${esc(c.part_code)}</span>`:''}${c.failure?`<br><span class="mut" style="font-size:13px">${esc(c.failure)}</span>`:''}</td><td>${inv?`<a href="#i-${esc(slug(inv.invoice_no))}">${esc(fd(inv.invoice_date))}</a>`:'—'}</td><td class="n">${c.amount_claimed!=null?esc(inr(c.amount_claimed)):'—'}</td><td class="n">${c.amount_approved!=null?esc(inr(c.amount_approved)):'—'}</td><td><span class="tag ${wstTag(c.status)}">${esc(c.status)}</span></td><td class="n">${dOpen??'—'}</td>${ed?`<td><button class="btn" data-ec="${c.id}">Edit</button></td>`:''}</tr>`}).join('')}</tbody></table></div>`:'<div class="empty">No claims yet.</div>'}
+ <div class="grid2" style="margin-top:28px"><div class="card"><h3>Vehicle warranty</h3>${V.length?`<table class="stack"><thead><tr><th>Vehicle</th><th>Terms</th><th>Ends</th><th>Status</th></tr></thead><tbody>${V.map(v=>{const w=wtyState(v);return `<tr><td><a href="#v-${esc(slug(v.reg))}">${esc(v.reg)}</a></td><td>${v.warranty_months?esc(v.warranty_months+' months'):'—'} / ${esc(km(v.warranty_km))}</td><td>${esc(w[1]?fd(w[1]):'—')}</td><td>${w[2]}</td></tr>`}).join('')}</tbody></table><p class="mut" style="font-size:13px">Set the terms from the vehicle page → Edit vehicle details.</p>`:'<div class="empty">No vehicles.</div>'}</div>
+ <div class="card"><h3>Warranty rules</h3><p class="mut" style="font-size:14px">Used when a part line has no warranty of its own recorded.</p><div class="form"><label>Part warranty (months)<input id="wpm" type="number" min="0" value="${esc(S.set.part_wty_months??12)}" ${ed?'':'disabled'}></label><label>Part warranty (km, blank = no limit)<input id="wpk" type="number" min="0" value="${esc(S.set.part_wty_km??'')}" ${ed?'':'disabled'}></label><label>Repeat repair window (days)<input id="wcb" type="number" min="1" value="${esc(S.set.comeback_days??30)}" ${ed?'':'disabled'}></label></div>${ed?'<div class="toolbar" style="margin-top:12px"><button class="btn p" id="wsave">Save rules</button></div>':''}</div></div>`;
+ if(!ed)return;
+ $('#newclaim').onclick=()=>editClaim(null);
+ app.querySelectorAll('[data-ec]').forEach(b=>b.onclick=()=>editClaim((S.wc||[]).find(c=>c.id===N(b.dataset.ec))));
+ const fromLead=o=>({reg:o.reg,company:coOf(o.inv),claim_date:today(),invoice_id:o.inv._id,line_id:lineDbId(o.line),part_code:o.line.code||'',description:o.line.desc,failure:o.why,odometer:o.inv.odometer,amount_claimed:r2(o.amount),status:'To claim'});
+ app.querySelectorAll('[data-lead]').forEach(b=>b.onclick=()=>editClaim(fromLead(Ld[N(b.dataset.lead)]),true));
+ app.querySelectorAll('[data-nc]').forEach(b=>b.onclick=()=>{const o=Ld[N(b.dataset.nc)];ask(`Mark ${o.line.desc} on ${fd(o.inv.invoice_date)} as not claimable? It stops being listed here.`,'Not claimable',async()=>{const d=fromLead(o);d.status='Not claimable';d.amount_claimed=null;if(await saveClaim(d))refresh()})});
+ $('#wsave').onclick=async()=>{const v=id=>$(id).value===''?null:N($(id).value);if(await dbDo(sb.from('settings').upsert([{key:'part_wty_months',value:v('#wpm')??12},{key:'part_wty_km',value:v('#wpk')},{key:'comeback_days',value:v('#wcb')??30}]),'Warranty rules saved'))refresh()}}
+
+async function saveClaim(d){const vid=vehIdOf(d.reg);if(!vid){toast('Pick a vehicle');return false}if(!String(d.description||'').trim()){toast('Describe the part or job');return false}
+ const row={vehicle_id:vid,company:d.company||null,claim_no:d.claim_no||null,claim_date:d.claim_date||today(),invoice_id:d.invoice_id||null,line_id:d.line_id||null,part_code:d.part_code||null,description:String(d.description).trim(),failure:d.failure||null,odometer:d.odometer==null||d.odometer===''?null:N(d.odometer),amount_claimed:d.amount_claimed==null||d.amount_claimed===''?null:r2(d.amount_claimed),amount_approved:d.amount_approved==null||d.amount_approved===''?null:r2(d.amount_approved),status:d.status||'To claim',settled_date:d.settled_date||null,notes:d.notes||null,updated_at:new Date().toISOString()};
+ return dbDo(d.id?sb.from('warranty_claims').update(row).eq('id',d.id):sb.from('warranty_claims').insert(row),'Claim saved')}
+function editClaim(c,isNew){const x={...(c||{reg:vehicles()[0]?.reg||'',claim_date:today(),status:'To claim',company:CO.startsWith('w:')?CO.slice(2):''})};
+ const invOpts=reg=>`<option value="">— none —</option>`+vehInvs(reg).slice().reverse().map(i=>`<option value="${i._id}" ${i._id===x.invoice_id?'selected':''}>${esc(fd(i.invoice_date)+' · '+i.invoice_no)}</option>`).join('');
+ const F=[['claim_no','Claim no'],['claim_date','Claim date','date'],['part_code','Part code'],['description','Part / job *'],['failure','What failed'],['odometer','Odometer at failure','number'],['amount_claimed','Amount claimed ₹','number'],['amount_approved','Amount approved ₹','number'],['settled_date','Settled on','date']];
+ modal(`<h3>${x.id?'Edit claim':'New warranty claim'}</h3><div class="form" style="max-height:62vh;overflow:auto;padding:2px">
+ <label>Vehicle<select id="cv">${vOpts(x.reg)}</select></label><label>Service company<input id="cco" list="dl-co2" value="${esc(x.company||'')}"><datalist id="dl-co2">${coList().map(c=>`<option value="${esc(c)}">`).join('')}</datalist></label>
+ <label>Invoice it relates to<select id="ci">${invOpts(x.reg)}</select></label>
+ ${F.map(([k,l,t])=>`<label>${l}<input data-c="${k}" type="${t||'text'}" ${t==='number'?'step="any"':''} value="${esc(x[k]??'')}"></label>`).join('')}
+ <label>Status<select id="cs">${WST.map(s=>`<option ${x.status===s?'selected':''}>${s}</option>`).join('')}</select></label>
+ <label style="grid-column:1/-1">Notes<textarea id="cn" rows="2">${esc(x.notes||'')}</textarea></label></div>
+ <div class="toolbar" style="justify-content:space-between"><span>${x.id?'<button class="btn d" id="cdel">Delete</button>':''}</span><span style="display:flex;gap:8px"><button class="btn" id="mn">Cancel</button><button class="btn p" id="my">Save claim</button></span></div>`,b=>{
+  b.querySelector('#cv').onchange=e=>{x.invoice_id=null;b.querySelector('#ci').innerHTML=invOpts(e.target.value)};
+  b.querySelector('#mn').onclick=closeModal;
+  b.querySelector('#cdel')&&(b.querySelector('#cdel').onclick=async()=>{if(await dbDo(sb.from('warranty_claims').delete().eq('id',x.id),'Claim deleted')){closeModal();refresh()}});
+  b.querySelector('#my').onclick=async()=>{const d={...x,reg:b.querySelector('#cv').value,company:b.querySelector('#cco').value.trim(),invoice_id:b.querySelector('#ci').value?N(b.querySelector('#ci').value):null,status:b.querySelector('#cs').value,notes:b.querySelector('#cn').value.trim()};
+   b.querySelectorAll('[data-c]').forEach(i=>d[i.dataset.c]=i.value.trim());if(d.invoice_id!==x.invoice_id)d.line_id=null;
+   if(await saveClaim(d)){closeModal();refresh()}}})}
+
+/* ---------- estimates ---------- */
+const EST=['Pending','Approved','Part approved','Rejected','Billed'];
+const estTag=s=>({Pending:'w',Approved:'g','Part approved':'g',Rejected:'r',Billed:''}[s]??'');
+const eAmt=l=>r2(N(l.qty)*N(l.unit)*(1+N(l.rate)/100));
+function eTot(e){const all=(e.lines||[]).reduce((s,l)=>s+eAmt(l),0),ok=(e.lines||[]).filter(l=>l.approved!==false).reduce((s,l)=>s+eAmt(l),0);return{all:r2(all),ok:r2(ok)}}
+const ests=()=>(S.est||[]).filter(e=>inCo(e.reg,e.company)).sort((a,b)=>String(b.estimate_date).localeCompare(String(a.estimate_date))||b.id-a.id);
+const estMatch=(l,x)=>l.kind==='Labour'||x.kind==='Labour'?(l.kind===x.kind&&((l.code&&slug(l.code)===slug(x.code)&&slug(l.desc)===slug(x.desc))||slug(l.desc)===slug(x.desc))):(l.code?slug(l.code)===slug(x.code):slug(l.desc)===slug(x.desc));
+function estCompare(e){const inv=invById(e.invoice_id);if(!inv)return null;const ok=(e.lines||[]).filter(l=>l.approved!==false),used=new Set();
+ const extra=[],dear=[],matched=[];for(const x of inv.items||[]){const k=ok.findIndex((l,n)=>!used.has(n)&&estMatch(l,x));
+  if(k<0){extra.push(x);continue}used.add(k);const l=ok[k];matched.push({l,x});const ur=x.kind==='Labour'?N(x.unit):N(x.unit);if(N(l.unit)&&ur>N(l.unit)+0.005)dear.push({l,x,pct:(ur/N(l.unit)-1)*100,extra:(ur-N(l.unit))*(x.kind==='Labour'?1:N(x.qty)||1)})}
+ const missing=ok.filter((l,n)=>!used.has(n));const bill=calc(inv).total,t=eTot(e);
+ return{inv,bill,approved:t.ok,diff:r2(bill-t.ok),pct:t.ok?(bill/t.ok-1)*100:null,extra,extraAmt:r2(extra.reduce((s,x)=>s+N(x.total),0)),dear,missing,matched}}
+
+function viewEstimates(){const E=ests(),ed=canEdit();const pend=E.filter(e=>e.status==='Pending');const over=E.map(estCompare).filter(c=>c&&c.diff>0.5);
+ app.innerHTML=`<h2>Estimates</h2><p class="mut" style="max-width:80ch">Record the workshop's estimate before work starts, tick the lines you approve, and link the final bill. The ledger then shows anything billed that you did not approve and any rate above the estimate.</p>
+ <div class="kpis lite"><div><b>${E.length}</b><span>Estimates</span></div><div><b>${pend.length}</b><span>Waiting for approval</span></div><div><b>${esc(inr0(E.filter(e=>['Approved','Part approved','Billed'].includes(e.status)).reduce((s,e)=>s+eTot(e).ok,0)))}</b><span>Approved value</span></div><div><b>${esc(inr0(over.reduce((s,c)=>s+c.diff,0)))}</b><span>Billed above approved</span></div></div>
+ ${ed?`<div class="toolbar" style="margin-top:14px">${btnLink('#se-new','New estimate')}</div>`:''}
+ ${E.length?`<div class="scroll"><table class="stack"><thead><tr><th>Date</th><th>Estimate no</th><th>Vehicle</th><th>Service company</th><th class="n">Estimated</th><th class="n">Approved</th><th>Status</th><th>Final bill</th><th class="n">Bill vs approved</th></tr></thead><tbody>${E.map(e=>{const t=eTot(e),c=estCompare(e);
+  return `<tr class="click" data-go="s-${e.id}"><td>${esc(fd(e.estimate_date))}</td><td><a href="#s-${e.id}">${esc(e.estimate_no||'Estimate '+e.id)}</a></td><td>${esc(e.reg)}</td><td>${esc(e.company||'—')}</td><td class="n">${esc(inr(t.all))}</td><td class="n">${esc(inr(t.ok))}</td><td><span class="tag ${estTag(e.status)}">${esc(e.status)}</span></td><td>${c?`<a href="#i-${esc(slug(c.inv.invoice_no))}">${esc(fd(c.inv.invoice_date))}</a> ${esc(inr0(c.bill))}`:'—'}</td><td class="n">${c?`<span class="tag ${c.diff>0.5?'r':'g'}">${c.diff>0.5?'+':''}${esc(inr0(c.diff))}${c.pct!=null?` (${c.pct>0?'+':''}${c.pct.toFixed(1)}%)`:''}</span>`:'—'}</td></tr>`}).join('')}</tbody></table></div>`:'<div class="empty" style="margin-top:14px">No estimates yet.</div>'}`}
+
+function viewEstimate(id){const e=(S.est||[]).find(x=>x.id===N(id));if(!e){app.innerHTML='<div class="empty" style="margin-top:24px">Estimate not found.</div>';return}
+ const t=eTot(e),c=estCompare(e),ed=canEdit();
+ heroBand(`<p style="margin:16px 0 8px"><a href="#estimates" style="color:#fff">← Estimates</a> · <a href="#v-${esc(slug(e.reg))}" style="color:#fff">${esc(e.reg)}</a></p>
+ <h2 style="margin:0;font-size:40px">Estimate ${esc(e.estimate_no||e.id)}</h2><div class="meta"><span>${esc(fd(e.estimate_date))}</span><span>${esc(e.company||'')}</span>${e.job_card_no?`<span>Job card ${esc(e.job_card_no)}</span>`:''}${e.odometer?`<span>${esc(km(e.odometer))}</span>`:''}<span>${esc(e.status)}${e.decided_by?' by '+esc(e.decided_by):''}${e.decided_on?' on '+esc(fd(e.decided_on)):''}</span></div>
+ <div class="kpis"><div><b>${esc(inr0(t.all))}</b><span>Estimated</span></div><div><b>${esc(inr0(t.ok))}</b><span>Approved</span></div><div><b>${c?esc(inr0(c.bill)):'—'}</b><span>Final bill</span></div><div><b>${c?(c.diff>0?'+':'')+esc(inr0(c.diff)):'—'}</b><span>Bill vs approved</span></div></div>
+ ${ed?`<div class="toolbar" style="margin-bottom:0"><a class="btn" href="#se-${e.id}" style="display:inline-flex;align-items:center;text-decoration:none;background:#fff;color:#0b4f8a">Edit</a>${e.status==='Pending'?'<button class="btn" id="eapp" style="background:#fff;color:#0b4f8a">Approve all</button><button class="btn" id="erej" style="background:#fff;color:#0b4f8a">Reject</button>':''}<button class="btn d" id="edel">Delete</button></div>`:''}`);
+ const lt=(rows,cols)=>`<div class="scroll"><table class="stack"><thead><tr>${cols}</tr></thead><tbody>${rows}</tbody></table></div>`;
+ app.innerHTML=`${c?`<div class="card" style="margin-top:22px"><h3>${c.diff>0.5?`Billed ${esc(inr(c.diff))} above the approved estimate`:'Bill is within the approved estimate'}</h3><p>Final bill <a href="#i-${esc(slug(c.inv.invoice_no))}">${esc(c.inv.invoice_no)}</a> of ${esc(fd(c.inv.invoice_date))}: ${esc(inr(c.bill))} against ${esc(inr(c.approved))} approved.</p>
+  <div class="dl"><div><span>Billed but not approved</span>${c.extra.length} line${c.extra.length===1?'':'s'} · ${esc(inr(c.extraAmt))}</div><div><span>Charged above estimate rate</span>${c.dear.length} line${c.dear.length===1?'':'s'} · ${esc(inr(c.dear.reduce((s,d)=>s+d.extra,0)))}</div><div><span>Approved but not billed</span>${c.missing.length} line${c.missing.length===1?'':'s'}</div></div></div>`:`<p class="mut" style="margin-top:22px">${ed?'Link the final bill in Edit once the work is invoiced, to compare it with this estimate.':'No final bill linked yet.'}</p>`}
+ <h2>Estimate lines (${(e.lines||[]).length})</h2>${(e.lines||[]).length?lt(e.lines.map((l,n)=>`<tr><td>${n+1}</td><td>${esc(l.kind)}</td><td>${esc(l.code||'—')}</td><td>${esc(l.desc)}</td><td class="n">${esc(l.qty)}</td><td class="n">${esc(inr(l.unit))}</td><td class="n">${esc(l.rate)}</td><td class="n"><b>${esc(inr(eAmt(l)))}</b></td><td>${l.approved!==false?'<span class="tag g">approved</span>':'<span class="tag">not approved</span>'}</td></tr>`).join(''),'<th>#</th><th>Kind</th><th>Code</th><th>Description</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">GST %</th><th class="n">Amount</th><th>Decision</th>'):'<div class="empty">No lines.</div>'}
+ ${c&&c.extra.length?`<h2>Billed but not approved (${c.extra.length})</h2>${lt(c.extra.map(x=>`<tr><td>${esc(x.kind)}</td><td>${esc(x.code||'—')}</td><td>${esc(x.desc)}</td><td class="n">${esc(x.qty)}</td><td class="n">${esc(inr(x.unit))}</td><td class="n"><b>${esc(inr(x.total))}</b></td></tr>`).join(''),'<th>Kind</th><th>Code</th><th>Description</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">Total</th>')}`:''}
+ ${c&&c.dear.length?`<h2>Charged above estimate rate (${c.dear.length})</h2>${lt(c.dear.map(d=>`<tr><td>${esc(d.x.code||'—')}</td><td>${esc(d.x.desc)}</td><td class="n">${esc(inr(d.l.unit))}</td><td class="n">${esc(inr(d.x.unit))}</td><td class="n" style="color:var(--red)">+${d.pct.toFixed(1)}%</td><td class="n"><b>${esc(inr(d.extra))}</b></td></tr>`).join(''),'<th>Code</th><th>Description</th><th class="n">Estimate rate</th><th class="n">Billed rate</th><th class="n">Up by</th><th class="n">Extra</th>')}`:''}
+ ${c&&c.missing.length?`<h2>Approved but not billed (${c.missing.length})</h2>${lt(c.missing.map(l=>`<tr><td>${esc(l.code||'—')}</td><td>${esc(l.desc)}</td><td class="n">${esc(inr(eAmt(l)))}</td></tr>`).join(''),'<th>Code</th><th>Description</th><th class="n">Estimated</th></tr>')}<p class="mut" style="font-size:14px">These may still be pending, or billed under a different code.</p>`:''}
+ ${e.notes?`<p class="card" style="margin-top:18px">${esc(e.notes)}</p>`:''}`;
+ if(!ed)return;
+ const setStatus=async(st)=>{const p={...e,status:st,decided_on:e.decided_on||today(),decided_by:e.decided_by||S.user?.email||'',lines:(e.lines||[]).map(l=>({...l,approved:st==='Approved'?true:st==='Rejected'?false:l.approved}))};if(await rpc('save_estimate',p,st==='Approved'?'Estimate approved':'Estimate rejected')!=null)refresh()};
+ $('#eapp')&&($('#eapp').onclick=()=>setStatus('Approved'));$('#erej')&&($('#erej').onclick=()=>ask('Reject the whole estimate?','Reject',()=>setStatus('Rejected')));
+ $('#edel').onclick=()=>ask(`Delete estimate ${e.estimate_no||e.id}?`,'Delete',async()=>{if(await dbDo(sb.from('estimates').delete().eq('id',e.id),'Estimate deleted')){location.hash='estimates';refresh()}})}
+
+const refRate=code=>{const pm=(S.pm||{})[code];if(pm&&pm.agreed_rate!=null)return N(pm.agreed_rate);let last=null;for(const i of allInvs())for(const x of i.items||[])if(x.code&&slug(x.code)===slug(code))last=N(x.unit);return last};
+function editEstimate(id){const src=id?(S.est||[]).find(x=>x.id===N(id)):null;if(id&&!src){app.innerHTML='<div class="empty">Estimate not found.</div>';return}
+ const reg0=src?src.reg:(newFor||vehicles()[0]?.reg||'');newFor=null;
+ const D=src?JSON.parse(JSON.stringify(src)):{estimate_no:'',reg:reg0,company:CO.startsWith('w:')?CO.slice(2):(coList()[0]||''),estimate_date:today(),job_card_no:'',odometer:null,status:'Pending',decided_by:'',decided_on:'',invoice_id:null,notes:'',lines:[]};
+ editing=D;
+ const invOpts=()=>`<option value="">— not billed yet —</option>`+vehInvs(D.reg).slice().reverse().map(i=>`<option value="${i._id}" ${i._id===D.invoice_id?'selected':''}>${esc(fd(i.invoice_date)+' · '+i.invoice_no+' · '+inr0(calc(i).total))}</option>`).join('');
+ const H=[['estimate_no','Estimate no'],['estimate_date','Estimate date','date'],['job_card_no','Job card no'],['odometer','Odometer','number'],['decided_by','Approved / rejected by'],['decided_on','Decided on','date']];
+ app.innerHTML=`<h2>${src?'Edit estimate '+esc(src.estimate_no||src.id):'New estimate'}</h2>
+ <div class="form"><label>Vehicle<select id="sv">${vOpts(D.reg)}</select></label><label>Service company<input id="sco" list="dl-co3" value="${esc(D.company||'')}"><datalist id="dl-co3">${coList().map(c=>`<option value="${esc(c)}">`).join('')}</datalist></label>
+ ${H.map(([k,l,t])=>`<label>${l}<input data-s="${k}" type="${t||'text'}" value="${esc(D[k]??'')}"></label>`).join('')}
+ <label>Status<select id="sst">${EST.map(s=>`<option ${D.status===s?'selected':''}>${s}</option>`).join('')}</select></label><label>Final bill<select id="sinv">${invOpts()}</select></label></div>
+ <h2>Lines</h2><p class="mut" style="font-size:14px;margin-top:-6px">Rates are before GST. Typing a known part code fills its agreed rate, or the rate last paid. Untick a line you do not approve.</p>
+ <div class="scroll"><table class="ed"><thead><tr><th>Kind</th><th>Code</th><th>Description</th><th>Qty</th><th>Rate</th><th>GST %</th><th>Amount</th><th>Approve</th><th></th></tr></thead><tbody id="slines"></tbody></table></div>
+ <div class="toolbar"><button class="btn" data-sadd="Spare">Add part</button><button class="btn" data-sadd="Lube">Add lube / oil</button><button class="btn" data-sadd="Labour">Add labour</button><button class="btn" id="sfind">Add open advisor findings</button></div>
+ <p id="stot" style="font-weight:600"></p>
+ <label style="display:grid;gap:3px;font-size:13px;color:var(--mut)">Notes<textarea id="snotes" rows="3">${esc(D.notes||'')}</textarea></label>
+ <div class="toolbar" style="justify-content:flex-end;position:sticky;bottom:0;background:var(--bg);padding:10px 0;border-top:1px solid var(--line)"><a class="btn" href="${src?'#s-'+src.id:'#estimates'}" id="scancel" style="display:inline-flex;align-items:center;text-decoration:none">Cancel</a><button class="btn p" id="ssave">Save estimate</button></div>`;
+ const tot=()=>{const t=eTot(D);$('#stot').textContent=`${D.lines.length} lines · estimated ${inr(t.all)} · approved ${inr(t.ok)} (with GST)`};
+ const draw=()=>{$('#slines').innerHTML=D.lines.map((l,n)=>`<tr data-n="${n}"><td><select data-l="kind">${['Spare','Lube','Labour'].map(k=>`<option ${l.kind===k?'selected':''}>${k}</option>`).join('')}</select></td><td><input data-l="code" value="${esc(l.code||'')}" style="width:130px"></td><td><input data-l="desc" value="${esc(l.desc||'')}" style="min-width:240px"></td><td><input data-l="qty" type="number" step="any" value="${esc(l.qty)}" style="width:70px"></td><td><input data-l="unit" type="number" step="any" value="${esc(l.unit)}" style="width:110px"></td><td><input data-l="rate" type="number" step="any" value="${esc(l.rate)}" style="width:70px"></td><td class="n" data-amt>${esc(inr(eAmt(l)))}</td><td style="text-align:center"><input data-l="approved" type="checkbox" ${l.approved!==false?'checked':''} style="width:22px;height:22px"></td><td><button class="btn d" data-sx="${n}" aria-label="Remove line" style="padding:0 10px">✕</button></td></tr>`).join('')||'<tr><td colspan="9" class="mut">No lines yet.</td></tr>';tot()};
+ $('#slines').addEventListener('input',e=>{const tr=e.target.closest('tr[data-n]');if(!tr)return;const l=D.lines[tr.dataset.n],f=e.target.dataset.l;if(!f||f==='approved')return;l[f]=['qty','unit','rate'].includes(f)?(e.target.value===''?0:N(e.target.value)):e.target.value;tr.querySelector('[data-amt]').textContent=inr(eAmt(l));tot()});
+ $('#slines').addEventListener('change',e=>{const tr=e.target.closest('tr[data-n]');if(!tr)return;const l=D.lines[tr.dataset.n],f=e.target.dataset.l;
+  if(f==='approved'){l.approved=e.target.checked;tot()}
+  if(f==='kind'){l.kind=e.target.value;if(l.kind==='Labour'&&N(l.rate)===28)l.rate=18}
+  if(f==='code'&&l.code&&!N(l.unit)){const r=refRate(l.code),pm=(S.pm||{})[l.code];if(r!=null){l.unit=r;if(pm){if(!l.desc)l.desc=pm.description||'';if(pm.gst_rate!=null)l.rate=N(pm.gst_rate)}draw()}}});
+ $('#slines').addEventListener('click',e=>{const b=e.target.closest('[data-sx]');if(b){D.lines.splice(N(b.dataset.sx),1);draw()}});
+ document.querySelectorAll('[data-sadd]').forEach(b=>b.onclick=()=>{const k=b.dataset.sadd;D.lines.push({kind:k,code:'',desc:'',qty:1,unit:0,rate:18,approved:true});draw();$('#slines').lastElementChild.querySelector('[data-l="code"]').focus()});
+ $('#sfind').onclick=()=>{const F=[];for(const i of vehInvs(D.reg))for(const f of i.findings||[])if(['Open','Approved','Deferred'].includes(f.status))F.push(f);
+  if(!F.length){toast('No open advisor findings for '+D.reg);return}for(const f of F)D.lines.push({kind:'Spare',code:'',desc:f.text,qty:1,unit:N(f.est),rate:0,approved:true});draw();toast(F.length+' finding'+(F.length>1?'s':'')+' added; set the GST % if the advisor amount was before GST')};
+ $('#sv').onchange=e=>{D.reg=e.target.value;D.invoice_id=null;$('#sinv').innerHTML=invOpts()};
+ $('#sco').oninput=e=>D.company=e.target.value;$('#sst').onchange=e=>{D.status=e.target.value;if(['Approved','Rejected','Part approved'].includes(D.status)&&!D.decided_on){D.decided_on=today();$('[data-s="decided_on"]').value=D.decided_on}};
+ $('#sinv').onchange=e=>{D.invoice_id=e.target.value?N(e.target.value):null;if(D.invoice_id&&D.status!=='Rejected'){D.status='Billed';$('#sst').value='Billed'}};
+ document.querySelectorAll('[data-s]').forEach(el=>el.addEventListener('input',()=>{const k=el.dataset.s;D[k]=el.type==='number'?(el.value===''?null:N(el.value)):el.value}));
+ $('#snotes').oninput=e=>D.notes=e.target.value;$('#scancel').onclick=()=>{editing=null};
+ draw();
+ $('#ssave').onclick=async()=>{if(!D.reg){toast('Pick a vehicle');return}if(!D.lines.length){toast('Add at least one line');return}
+  D.lines=D.lines.filter(l=>String(l.desc||l.code||'').trim());const btn=$('#ssave');btn.disabled=true;btn.textContent='Saving…';
+  const r=await rpc('save_estimate',{...D,id:src?src.id:null},'Estimate saved');btn.disabled=false;btn.textContent='Save estimate';if(r==null)return;
+  editing=null;location.hash='s-'+r;refresh()}}
+
+/* ---------- fuel & km ---------- */
+const fuels=reg=>(S.fuel||[]).filter(f=>slug(f.reg)===slug(reg)).sort((a,b)=>String(a.log_date).localeCompare(String(b.log_date))||N(a.odometer)-N(b.odometer));
+function fuelStats(reg){const L=fuels(reg),rows=L.map(f=>({...f}));let prevFull=null,acc=0,accAmt=0,segKm=0,segL=0,segAmt=0;
+ rows.forEach((f,n)=>{f.since=n?N(f.odometer)-N(rows[n-1].odometer):null;f.ppl=N(f.litres)?N(f.amount)/N(f.litres):null;acc+=N(f.litres);accAmt+=N(f.amount);
+  if(f.full_tank){if(prevFull){const k=N(f.odometer)-N(prevFull.odometer);if(k>0&&acc>0){f.kmpl=k/acc;segKm+=k;segL+=acc;segAmt+=accAmt}}prevFull=f;acc=0;accAmt=0}});
+ const kmplL=rows.filter(f=>f.kmpl);const avg=segL?segKm/segL:null,lastK=kmplL[kmplL.length-1]?.kmpl??null;
+ return{rows,avg,last:lastK,drop:avg&&lastK&&kmplL.length>=3&&lastK<avg*0.85,cpk:segKm?segAmt/segKm:null,litres:rows.reduce((s,f)=>s+N(f.litres),0),spend:rows.reduce((s,f)=>s+N(f.amount),0)}}
+function nextService(reg){const t=vstats(reg),p=t.pms,kd=kmPerDay(reg);if(!p.last)return{msg:'Mark a visit as periodic service to predict the next one.',t};if(!p.km&&!p.days)return{msg:'Set a periodic service interval in Setup to predict the next one.',t};
+ const byKm=p.dueKm&&kd&&t.estOdo!=null?addDays(today(),Math.round((p.dueKm-t.estOdo)/kd)):null;const cands=[byKm,p.dueDate].filter(Boolean).sort();
+ return{t,kd,byKm,byDate:p.dueDate,due:cands[0]||null,dueKm:p.dueKm,left:p.dueKm&&t.estOdo!=null?p.dueKm-t.estOdo:null}}
+let FV='';
+function viewFuel(){const V=vehicles(),ed=canEdit();if(!V.length){app.innerHTML='<h2>Fuel & km</h2><div class="empty">No vehicles.</div>';return}
+ if(!V.some(v=>slug(v.reg)===slug(FV)))FV=V[0].reg;const st=fuelStats(FV),ns=nextService(FV),R=readings(FV),last=R[R.length-1];
+ app.innerHTML=`<h2>Fuel & km</h2><div class="toolbar"><label style="flex:0 1 240px">Vehicle<select id="fv">${vOpts(FV)}</select></label></div>
+ <div class="kpis lite"><div><b>${st.avg?st.avg.toFixed(2)+' km/l':'—'}</b><span>Average mileage</span></div><div><b>${st.last?st.last.toFixed(2)+' km/l':'—'}</b><span>Latest full-to-full</span></div><div><b>${st.cpk?'₹'+st.cpk.toFixed(2):'—'}</b><span>Fuel cost per km</span></div><div><b>${ns.kd?Math.round(ns.kd)+' km':'—'}</b><span>Running per day</span></div><div><b>${esc(km(ns.t.estOdo))}</b><span>Estimated odometer today</span></div></div>
+ ${st.drop?`<p><span class="tag r" style="font-size:15px;padding:6px 12px">Mileage dropped: ${st.last.toFixed(2)} km/l against ${st.avg.toFixed(2)} average. Check tyres, injectors, air filter and driving.</span></p>`:''}
+ <div class="grid2" style="margin-top:18px"><div class="card"><h3>Next periodic service</h3>${ns.msg?`<p class="mut">${esc(ns.msg)}</p>`:`<p style="font-size:22px;margin:6px 0"><b>${ns.due?esc(fd(ns.due)):'—'}</b> ${ns.due&&ns.due<today()?'<span class="tag r">overdue</span>':ns.due&&days(today(),ns.due)<=30?'<span class="tag w">due soon</span>':''}</p><div class="dl"><div><span>Due at</span>${esc(km(ns.dueKm))}${ns.left!=null?` (${ns.left<0?esc(km(-ns.left))+' overdue':esc(km(ns.left))+' to go'})`:''}</div><div><span>By km, at current running</span>${ns.byKm?esc(fd(ns.byKm)):'—'}</div><div><span>By time interval</span>${ns.byDate?esc(fd(ns.byDate)):'—'}</div><div><span>Last periodic service</span>${esc(fd(ns.t.pms.last.invoice_date))} at ${esc(km(ns.t.pms.last.odometer))}</div></div><p class="mut" style="font-size:13px">Whichever comes first. Running per day uses the last year of odometer readings from fuel fills and workshop visits.</p>`}</div>
+ <div class="card"><h3>${ed?'Add a fuel fill or km reading':'Readings'}</h3>${ed?`<div class="form"><label>Date<input id="fd" type="date" value="${today()}"></label><label>Odometer (km) *<input id="fo" type="number" min="0" placeholder="${last?'last '+Math.round(last.odo):''}"></label><label>Litres<input id="fl" type="number" step="any" min="0" placeholder="blank = km reading only"></label><label>Amount ₹<input id="fa" type="number" step="any" min="0"></label><label>Station<input id="fs" list="dl-st"><datalist id="dl-st">${[...new Set((S.fuel||[]).map(f=>f.station).filter(Boolean))].map(s=>`<option value="${esc(s)}">`).join('')}</datalist></label><label>Driver<input id="fdr" value="${esc(S.veh[slug(FV)]?.driver||'')}"></label></div>
+ <label style="display:flex;gap:10px;align-items:center;margin-top:12px"><input type="checkbox" id="ff" checked style="width:22px;height:22px"> Tank filled full (needed for mileage)</label><div class="toolbar" style="margin-top:12px"><button class="btn p" id="fadd">Save</button></div>`:`<p class="mut">${st.rows.length} entries · ${esc(inr0(st.spend))} on ${st.litres.toFixed(0)} litres</p>`}</div></div>
+ <h2>Log (${st.rows.length}) · ${esc(inr0(st.spend))} on ${st.litres.toFixed(0)} litres</h2>
+ ${st.rows.length?`<div class="scroll"><table class="stack"><thead><tr><th>Date</th><th class="n">Odometer</th><th class="n">Km since last</th><th class="n">Litres</th><th class="n">Amount</th><th class="n">₹ / litre</th><th class="n">Km / litre</th><th>Full</th><th>Station</th><th>Driver</th>${ed?'<th></th>':''}</tr></thead><tbody>${[...st.rows].reverse().map(f=>`<tr><td>${esc(fd(f.log_date))}</td><td class="n">${esc(km(f.odometer))}</td><td class="n">${f.since!=null?esc(km(f.since)):'—'}</td><td class="n">${f.litres!=null?esc(N(f.litres).toFixed(2)):'—'}</td><td class="n">${f.amount!=null?esc(inr(f.amount)):'—'}</td><td class="n">${f.ppl?esc(f.ppl.toFixed(2)):'—'}</td><td class="n">${f.kmpl?`<b style="color:${st.avg&&f.kmpl<st.avg*0.85?'var(--red)':'inherit'}">${f.kmpl.toFixed(2)}</b>`:'—'}</td><td>${f.full_tank?'Yes':'Partial'}</td><td>${esc(f.station||'')}</td><td>${esc(f.driver||'')}</td>${ed?`<td><button class="btn d" data-fdel="${f.id}" aria-label="Delete entry" style="padding:0 10px">✕</button></td>`:''}</tr>`).join('')}</tbody></table></div>`:'<div class="empty">No fuel fills or km readings yet. Add the first one above; mileage appears after two full-tank fills.</div>'}`;
+ $('#fv').onchange=e=>{FV=e.target.value;viewFuel()};
+ if(!ed)return;
+ $('#fadd').onclick=async()=>{const o=$('#fo').value;if(o===''){toast('Enter the odometer reading');return}const d=$('#fd').value||today();
+  const before=R.filter(r=>r.date<=d).pop();if(before&&N(o)<before.odo){toast(`Odometer ${Math.round(N(o))} is below the ${Math.round(before.odo)} km already recorded on ${fd(before.date)}`);return}
+  const num=id=>$(id).value===''?null:N($(id).value);const litres=num('#fl');
+  const row={vehicle_id:vehIdOf(FV),log_date:d,odometer:Math.round(N(o)),litres,amount:num('#fa'),full_tank:litres?$('#ff').checked:false,station:$('#fs').value.trim()||null,driver:$('#fdr').value.trim()||null};
+  if(await dbDo(sb.from('fuel_logs').insert(row),litres?'Fuel fill saved':'Km reading saved'))refresh()};
+ app.querySelectorAll('[data-fdel]').forEach(b=>b.onclick=()=>ask('Delete this entry?','Delete',async()=>{if(await dbDo(sb.from('fuel_logs').delete().eq('id',N(b.dataset.fdel)),'Entry deleted'))refresh()}))}
+
+/* ---------- extra blocks on vehicle, invoice and fleet pages ---------- */
+function vehicleExtras(key){const v=S.veh[key]||vehicles().find(x=>slug(x.reg)===key);if(!v)return;const reg=v.reg;
+ const st=fuelStats(reg),ns=nextService(reg),E=ests().filter(e=>slug(e.reg)===key),C=claims().filter(c=>slug(c.reg)===key),Ld=wtyLeads().filter(o=>slug(o.reg)===key);
+ const box=document.createElement('div');box.className='grid3';box.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;margin-top:18px';
+ box.innerHTML=`<div class="card"><h3>Fuel & next service</h3><div class="dl"><div><span>Average mileage</span>${st.avg?st.avg.toFixed(2)+' km/l':'—'}</div><div><span>Next periodic service</span>${ns.due?esc(fd(ns.due))+(ns.due<today()?' <em class="tag r" style="font-style:normal;display:inline-block">overdue</em>':''):'—'}</div></div>${st.drop?'<p><span class="tag r">Mileage dropped</span></p>':''}<p><a href="#fuel" data-fv="${esc(reg)}">Open fuel & km log →</a></p></div>
+ <div class="card"><h3>Estimates</h3><div class="dl"><div><span>Recorded</span>${E.length}</div><div><span>Waiting for approval</span>${E.filter(e=>e.status==='Pending').length}</div></div>${E[0]?`<p>Latest: <a href="#s-${E[0].id}">${esc(fd(E[0].estimate_date))} · ${esc(inr0(eTot(E[0]).all))}</a> <span class="tag ${estTag(E[0].status)}">${esc(E[0].status)}</span></p>`:''}${canEdit()?`<p><a href="#se-new" data-newest="${esc(reg)}">Add an estimate for this vehicle →</a></p>`:''}</div>
+ <div class="card"><h3>Warranty claims</h3><div class="dl"><div><span>Claims open</span>${C.filter(openClaim).length}</div><div><span>Worth checking</span>${Ld.length}${Ld.length?' · '+esc(inr0(Ld.reduce((s,o)=>s+o.amount,0))):''}</div></div><p><a href="#warranty">Open warranty →</a></p></div>`;
+ const h=[...app.querySelectorAll('h2')].find(x=>/Where the money went/.test(x.textContent));h?h.before(box):app.append(box);
+ box.querySelector('[data-fv]').onclick=()=>{FV=reg};const ne=box.querySelector('[data-newest]');if(ne)ne.onclick=()=>{newFor=reg}}
+function invoiceExtras(no){const i=S.inv[no];if(!i)return;const E=(S.est||[]).filter(e=>e.invoice_id===i._id);const C=(S.wc||[]).filter(c=>c.invoice_id===i._id);if(!E.length&&!C.length)return;
+ const p=document.createElement('p');p.style.cssText='margin-top:14px;display:flex;gap:8px;flex-wrap:wrap';
+ p.innerHTML=E.map(e=>{const c=estCompare(e);return `<a href="#s-${e.id}" class="tag ${c&&c.diff>0.5?'r':'g'}" style="font-size:14px;padding:6px 12px;text-decoration:none">${c&&c.diff>0.5?`${esc(inr0(c.diff))} above approved estimate ${esc(e.estimate_no||'')}`:`Within approved estimate ${esc(e.estimate_no||'')}`}</a>`}).join('')+C.map(c=>`<a href="#warranty" class="tag ${wstTag(c.status)}" style="font-size:14px;padding:6px 12px;text-decoration:none">Warranty claim: ${esc(c.description)} · ${esc(c.status)}</a>`).join('');
+ app.prepend(p)}
+function fleetExtras(){const hero=document.querySelector('.hero .wrap');if(!hero)return;const Ld=wtyLeads(),pend=ests().filter(e=>e.status==='Pending'),op=claims().filter(openClaim),drops=vehicles().filter(v=>fuelStats(v.reg).drop);
+ const bits=[];if(Ld.length)bits.push(`<a href="#warranty" class="tag w" style="font-size:15px;padding:6px 12px;text-decoration:none">${Ld.length} possible warranty item${Ld.length>1?'s':''} · ${esc(inr0(Ld.reduce((s,o)=>s+o.amount,0)))}</a>`);
+ if(op.length)bits.push(`<a href="#warranty" class="tag w" style="font-size:15px;padding:6px 12px;text-decoration:none">${op.length} warranty claim${op.length>1?'s':''} open</a>`);
+ if(pend.length)bits.push(`<a href="#estimates" class="tag w" style="font-size:15px;padding:6px 12px;text-decoration:none">${pend.length} estimate${pend.length>1?'s':''} waiting for approval</a>`);
+ if(drops.length)bits.push(`<a href="#fuel" class="tag r" style="font-size:15px;padding:6px 12px;text-decoration:none">Mileage dropped: ${drops.map(v=>esc(v.reg)).join(', ')}</a>`);
+ if(!bits.length)return;const d=document.createElement('p');d.style.cssText='display:flex;gap:8px;flex-wrap:wrap';d.innerHTML=bits.join('');const tb=hero.querySelector('.toolbar');tb?tb.before(d):hero.append(d)}
+
 /* ---------- inbox (automatic folder sync) ---------- */
 function pendingInbox(){return (S.inbox||[]).filter(r=>r.status==='needs entry'||r.status==='new')}
 let newFrom=null;
@@ -379,7 +600,7 @@ function canEdit(){return S.role==='admin'||S.role==='editor'}
 async function q(p){const {data,error}=await p;if(error)throw error;return data}
 async function fetchAll(t){let out=[],from=0;for(;;){const d=await q(sb.from(t).select('*').range(from,from+999));out=out.concat(d);if(d.length<1000)return out;from+=1000}}
 async function loadAll(){
- const [cos,veh,jct,sets,invRows,lines,comps,finds,inbox,pmRows]=await Promise.all([fetchAll('companies'),fetchAll('vehicles'),fetchAll('job_card_types'),fetchAll('settings'),fetchAll('invoices'),fetchAll('invoice_lines'),fetchAll('complaints'),fetchAll('advisor_findings'),fetchAll('inbox').catch(()=>[]),fetchAll('parts_master').catch(()=>[])]);
+ const [cos,veh,jct,sets,invRows,lines,comps,finds,inbox,pmRows,wcRows,estRows,elRows,fuelRows]=await Promise.all([fetchAll('companies'),fetchAll('vehicles'),fetchAll('job_card_types'),fetchAll('settings'),fetchAll('invoices'),fetchAll('invoice_lines'),fetchAll('complaints'),fetchAll('advisor_findings'),fetchAll('inbox').catch(()=>[]),fetchAll('parts_master').catch(()=>[]),fetchAll('warranty_claims').catch(()=>[]),fetchAll('estimates').catch(()=>[]),fetchAll('estimate_lines').catch(()=>[]),fetchAll('fuel_logs').catch(()=>[])]);
  S.inbox=inbox;S.pm=Object.fromEntries(pmRows.map(r=>[r.code,r]));
  const C=Object.fromEntries(cos.map(c=>[c.id,c])),V=Object.fromEntries(veh.map(v=>[v.id,v]));
  const veh2={};for(const v of veh){const o=C[v.owner_company_id]||{};veh2[slug(v.reg)]={_id:v.id,reg:v.reg,make:v.make||'',model:v.model||'',chassis:v.chassis||'',engine:v.engine||'',sale_date:v.sale_date||'',owner:o.name||'',owner_gstin:o.gstin||'',driver:v.driver||'',warranty_months:v.warranty_months,warranty_km:v.warranty_km,pms_km:v.pms_km,pms_days:v.pms_days,notes:v.notes||''}}
@@ -388,11 +609,15 @@ async function loadAll(){
   inv2[slug(r.invoice_no)]={_id:r.id,invoice_no:r.invoice_no,doc_type:r.doc_type,invoice_date:r.invoice_date,job_card_no:r.job_card_no||'',job_card_date:r.job_card_date||'',job_card_type:r.job_card_type||'',internal_ref:r.internal_ref||'',odometer:r.odometer,reg:v.reg||'',workshop:w.name||'',workshop_gstin:w.gstin||'',customer:c.name||'',customer_gstin:c.gstin||'',company:r.company_label||'',place_of_supply:r.place_of_supply||'',payment_type:r.payment_type||'',advisor:r.advisor||'',invoice_amount:r.invoice_amount==null?null:N(r.invoice_amount),pms:!!r.is_pms,notes:r.notes||'',source_file:r.source_file||'',drive_file_id:r.drive_file_id||'',
    items:(L[r.id]||[]).sort((a,b)=>a.line_no-b.line_no).map(x=>({id:'L'+x.id,kind:x.kind,code:x.code||'',desc:x.description||'',cat:x.category||'',hsn:x.hsn||'',rate:N(x.gst_rate),qty:N(x.qty),uom:x.uom||'',unit:N(x.unit_rate),disc:N(x.discount),taxable:N(x.taxable),cgst:N(x.cgst),sgst:N(x.sgst),igst:N(x.igst),cess:N(x.cess),total:N(x.total),cover:x.cover||'Paid',wty_months:x.warranty_months,wty_km:x.warranty_km})),
    complaints:(Cm[r.id]||[]).sort((a,b)=>a.id-b.id).map(x=>({text:x.text,status:x.status})),findings:(Fd[r.id]||[]).sort((a,b)=>a.id-b.id).map(x=>({text:x.text,status:x.status,est:x.estimate==null?null:N(x.estimate)}))}}
- const st=Object.fromEntries(sets.map(s=>[s.key,s.value]));
- S.inv=inv2;S.veh=veh2;S.set={jc_types:Object.fromEntries(jct.map(j=>[j.code,j.label])),include_proforma:st.include_proforma!==false,pms_km:st.pms_km??null,pms_days:st.pms_days??null};
+ const st=Object.fromEntries(sets.map(s=>[s.key,s.value]));const rg=id=>V[id]?.reg||'';
+ S.wc=wcRows.map(c=>({...c,reg:rg(c.vehicle_id),amount_claimed:c.amount_claimed==null?null:N(c.amount_claimed),amount_approved:c.amount_approved==null?null:N(c.amount_approved)}));
+ const EL={};for(const l of elRows)(EL[l.estimate_id]=EL[l.estimate_id]||[]).push(l);
+ S.est=estRows.map(e=>({...e,reg:rg(e.vehicle_id),lines:(EL[e.id]||[]).sort((a,b)=>a.line_no-b.line_no).map(l=>({kind:l.kind,code:l.code||'',desc:l.description||'',qty:N(l.qty),unit:N(l.unit_rate),rate:N(l.gst_rate),approved:l.approved!==false}))}));
+ S.fuel=fuelRows.map(f=>({...f,reg:rg(f.vehicle_id),litres:f.litres==null?null:N(f.litres),amount:f.amount==null?null:N(f.amount)}));
+ S.inv=inv2;S.veh=veh2;S.set={jc_types:Object.fromEntries(jct.map(j=>[j.code,j.label])),include_proforma:st.include_proforma!==false,pms_km:st.pms_km??null,pms_days:st.pms_days??null,part_wty_months:st.part_wty_months??12,part_wty_km:st.part_wty_km??null,comeback_days:st.comeback_days??30};
 }
 const CK='ledger-cache-v1';
-function writeCache(){try{localStorage.setItem(CK,JSON.stringify({at:Date.now(),user:S.user.id,inv:S.inv,veh:S.veh,set:S.set,inbox:S.inbox||[],pm:S.pm||{}}))}catch(e){}}
+function writeCache(){try{localStorage.setItem(CK,JSON.stringify({at:Date.now(),user:S.user.id,inv:S.inv,veh:S.veh,set:S.set,inbox:S.inbox||[],pm:S.pm||{},wc:S.wc||[],est:S.est||[],fuel:S.fuel||[]}))}catch(e){}}
 function readCache(){try{const c=JSON.parse(localStorage.getItem(CK)||'null');return c&&S.user&&c.user===S.user.id?c:null}catch(e){return null}}
 let loading=false;
 async function refresh(){if(loading||!S.user)return;loading=true;$('#status').textContent='Updating…';
@@ -409,7 +634,7 @@ function showLogin(msg){S.user=null;S.loaded=false;document.body.classList.add('
 async function afterLogin(u){S.user=u;document.body.classList.remove('out');
  try{const p=await q(sb.from('profiles').select('role').eq('id',u.id).maybeSingle());S.role=p?.role||'viewer'}catch(e){S.role=(readCache()&&S.role)||'viewer'}
  $('#who').textContent=u.email+' · '+S.role;$('#navusers').hidden=S.role!=='admin';
- const c=readCache();if(c){S.inv=c.inv;S.veh=c.veh;S.set=c.set;S.inbox=c.inbox||[];S.pm=c.pm||{};S.loaded=true;route()}
+ const c=readCache();if(c){S.inv=c.inv;S.veh=c.veh;S.set=c.set;S.inbox=c.inbox||[];S.pm=c.pm||{};S.wc=c.wc||[];S.est=c.est||[];S.fuel=c.fuel||[];S.loaded=true;route()}
  await refresh()}
 $('#signout').onclick=async()=>{await sb.auth.signOut();try{localStorage.removeItem(CK)}catch(e){}showLogin('Signed out.')};
 $('#refresh').onclick=()=>refresh();
