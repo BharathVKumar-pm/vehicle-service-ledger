@@ -79,7 +79,7 @@ function pmsState(t){const p=t.pms;if(!p.last)return['w','No periodic service ma
 /* ---------- rendering ---------- */
 const app=$('#app');
 function route(){route0();if(!canEdit())document.querySelectorAll('a[href="#new"],a[href^="#e-"],#del,#addv,#editv,#sset,#addhere,#x4').forEach(e=>(e.closest('label')||e).remove())}
-function route0(){const h=decodeURIComponent(location.hash.slice(1))||'fleet';if(S.loaded)fillCo();
+function route0(){const h=decodeURIComponent(location.hash.slice(1))||'fleet';if(S.loaded)fillCo();{const n=pendingInbox().length,b=$('#inboxn');if(b){b.textContent=n?' ('+n+')':''}}
  document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on',h===a.dataset.r||(h.startsWith('v-')&&a.dataset.r==='fleet')||((h.startsWith('i-')||h.startsWith('e-')||h==='new')&&a.dataset.r==='invoices')));
  document.querySelector('.hero')?.remove();
  if(!S.loaded){app.innerHTML=`<p class="mut" style="padding:40px 0">Opening the ledger…</p>`;return}
@@ -89,6 +89,7 @@ function route0(){const h=decodeURIComponent(location.hash.slice(1))||'fleet';if
  if(h.startsWith('e-'))return editInvoice(h.slice(2));
  if(h==='new')return editInvoice(null);
  if(h==='users')return viewUsers();
+ if(h==='inbox')return viewInbox();
  ({fleet:viewFleet,invoices:viewInvoices,parts:viewParts,labour:viewLabour,gst:viewGst,setup:viewSetup}[h]||viewFleet)();
  }
 window.addEventListener('hashchange',()=>{if(!S.user)return;if(editing&&!confirmLeave())return;route();scrollTo(0,0)});
@@ -115,6 +116,7 @@ function viewFleet(){const V=vehicles();const all=invs().filter(counts);let tot=
  <p style="margin:0;opacity:.9">${shops.size} service compan${shops.size===1?'y':'ies'} · ${custs.size} customer compan${custs.size===1?'y':'ies'} · GST paid ${inr0(gst)}${S.set.include_proforma===false?' · proformas left out':''}${CO?' · showing '+esc(CO.slice(2))+' only':''}</p>
  <div class="toolbar" style="margin-bottom:0"><a class="btn p" style="display:inline-flex;align-items:center;text-decoration:none;background:#fff;color:#0b4f8a" href="#new">Add invoice</a><button class="btn" id="addv" style="background:transparent;color:#fff;border-color:rgba(255,255,255,.5)">Add vehicle</button></div>`);
  $('#addv').onclick=()=>editVehicle(null);
+ {const pend=pendingInbox();if(pend.length){const d=document.createElement('p');d.innerHTML=`<a href="#inbox" class="tag w" style="font-size:15px;padding:6px 12px;text-decoration:none">${pend.length} invoice file${pend.length>1?'s':''} in the inbox need${pend.length>1?'':'s'} attention</a>`;document.querySelector('.hero .wrap').append(d)}}
  if(!V.length){app.innerHTML=`<div class="empty" style="margin-top:24px">No invoices yet. Add the first one to start the ledger.</div>`;return}
  app.innerHTML=`<h2>Vehicles</h2><div class="vcards">${V.map(v=>{const t=vstats(v.reg),ps=pmsState(t);return `<a class="vcard" href="#v-${esc(slug(v.reg))}"><span class="plate">${esc(v.reg)}</span>
  <p class="mut" style="margin:8px 0">${esc([v.make,v.model].filter(Boolean).join(' ')||'Model not set')} · ${esc(v.owner||'')}</p>
@@ -268,9 +270,11 @@ const blankLine=k=>({id:'L'+Math.random().toString(36).slice(2,8),kind:k||'Spare
 function editInvoice(no){const src=no?S.inv[no]:null;if(no&&!src){app.innerHTML='<div class="empty">Invoice not found.</div>';return}
  const last=invs().slice(-1)[0]||{};const reg=newFor||last.reg||'';newFor=null;const vv=S.veh[slug(reg)]||{};
  const D=src?JSON.parse(JSON.stringify(src)):{company:CO.startsWith('w:')?CO.slice(2):(last.company||''),invoice_no:'',doc_type:'Tax Invoice',invoice_date:today(),job_card_no:'',job_card_date:today(),job_card_type:'',internal_ref:'',odometer:null,reg,workshop:last.workshop||'',workshop_gstin:last.workshop_gstin||'',customer:vv.owner||last.customer||'',customer_gstin:vv.owner_gstin||last.customer_gstin||'',place_of_supply:last.place_of_supply||'',payment_type:'',invoice_amount:null,advisor:'',complaints:[],findings:[],pms:false,notes:'',source_file:'',source_asset:'',items:[],created:today()};
- if(!D.company)D.company=coOf(D);editing=D;
+ if(!D.company)D.company=coOf(D);
+ const fromInbox=!src&&newFrom?newFrom:null;newFrom=null;if(fromInbox){D.company=fromInbox.company||D.company;D.source_file=fromInbox.file_name||'';D.drive_file_id=fromInbox.drive_file_id;D.notes='Entered by hand from '+(fromInbox.file_name||'the PDF')}
+ editing=D;
  const H=[['invoice_no','Invoice / proforma no'],['doc_type','Document type','sel',['Tax Invoice','Proforma','Estimate','Credit note']],['invoice_date','Invoice date','date'],['reg','Vehicle reg no','list'],['odometer','Odometer (km)','number'],['job_card_no','Job card no'],['job_card_date','Job card date (vehicle in)','date'],['job_card_type','Job card type','jc'],['company','Service company (file name)','cos'],['workshop','Workshop / service centre','shops'],['workshop_gstin','Workshop GSTIN'],['customer','Customer company','custs'],['customer_gstin','Customer GSTIN'],['place_of_supply','Place of supply'],['payment_type','Payment type'],['internal_ref','Internal ref no'],['advisor','Service advisor / prepared by'],['invoice_amount','Invoice amount printed (₹)','number']];
- app.innerHTML=`<h2>${src?'Edit '+esc(src.invoice_no):'Add invoice'}</h2>
+ app.innerHTML=`<h2>${src?'Edit '+esc(src.invoice_no):'Add invoice'}</h2>${D.drive_file_id?`<p><a class="btn" style="display:inline-flex;align-items:center;text-decoration:none" target="_blank" rel="noopener" href="https://drive.google.com/file/d/${encodeURIComponent(D.drive_file_id)}/view">Open the PDF beside this form</a></p>`:''}
 
  <div class="form">${H.map(([k,l,t,o])=>`<label>${l}${t==='sel'?`<select data-h="${k}">${o.map(x=>`<option ${D[k]===x?'selected':''}>${x}</option>`).join('')}</select>`:`<input data-h="${k}" type="${t==='date'||t==='number'?t:'text'}" ${t==='number'?'step="any"':''} value="${esc(D[k]??'')}" ${['list','jc','shops','custs','cos'].includes(t)?`list="dl-${t}"`:''}>`}</label>`).join('')}</div>
  <datalist id="dl-list">${vehicles().map(v=>`<option value="${esc(v.reg)}">`).join('')}</datalist><datalist id="dl-jc">${Object.entries(S.set.jc_types||{}).map(([k,v])=>`<option value="${esc(k)}">${esc(v)}</option>`).join('')}</datalist><datalist id="dl-shops">${[...new Set(invs().map(i=>i.workshop))].map(v=>`<option value="${esc(v)}">`).join('')}</datalist><datalist id="dl-cos">${[...new Set(allInvs().map(coOf).filter(Boolean))].map(v=>`<option value="${esc(v)}">`).join('')}</datalist><datalist id="dl-custs">${[...new Set(invs().map(i=>i.customer))].map(v=>`<option value="${esc(v)}">`).join('')}</datalist>
@@ -311,15 +315,28 @@ function editInvoice(no){const src=no?S.inv[no]:null;if(no&&!src){app.innerHTML=
   if(src&&slug(src.invoice_no)!==id&&S.inv[id]){toast('An invoice with this number is already saved');return}
   const btn=$('#esave');btn.disabled=true;btn.textContent='Saving…';
   const r=await rpc('save_invoice',{...D,id:src?src._id:null},'Invoice saved');btn.disabled=false;btn.textContent='Save invoice';if(r==null)return;
-  editing=null;D._id=r;if(src)delete S.inv[slug(src.invoice_no)];S.inv[id]=D;location.hash='i-'+id;refresh()};
+  editing=null;D._id=r;if(fromInbox)await sb.from('inbox').update({status:'saved',invoice_id:r,message:'Entered by hand',updated_at:new Date().toISOString()}).eq('id',fromInbox.id);if(src)delete S.inv[slug(src.invoice_no)];S.inv[id]=D;location.hash='i-'+id;refresh()};
 }
+/* ---------- inbox (automatic folder sync) ---------- */
+function pendingInbox(){return (S.inbox||[]).filter(r=>r.status==='needs entry'||r.status==='new')}
+let newFrom=null;
+function viewInbox(){const L=[...(S.inbox||[])].sort((a,b)=>String(b.updated_at||b.created_at).localeCompare(String(a.updated_at||a.created_at)));
+ const byId={};for(const i of Object.values(S.inv))byId[i._id]=i;
+ const tag=s=>({saved:'g','needs entry':'r',new:'w',duplicate:'',dismissed:''}[s]??'');
+ app.innerHTML=`<h2>Inbox</h2><p class="mut" style="max-width:75ch">Every PDF that lands in the Drive invoice folder is listed here. The robot reads new ones every few minutes and saves them; anything it could not read waits here as <b>needs entry</b>.</p>
+ ${L.length?`<div class="scroll"><table class="stack"><thead><tr><th>Received</th><th>File</th><th>Company</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody>${L.map(r=>{const inv=byId[r.invoice_id];return `<tr><td>${esc(fd(String(r.created_at||'').slice(0,10)))}</td><td>${esc(r.file_name)}</td><td>${esc(r.company||'—')}</td><td><span class="tag ${tag(r.status)}">${esc(r.status)}</span></td><td>${esc(r.message||'')}</td><td style="white-space:nowrap"><a class="btn" style="display:inline-flex;align-items:center;text-decoration:none;min-height:36px" target="_blank" rel="noopener" href="https://drive.google.com/file/d/${encodeURIComponent(r.drive_file_id)}/view">PDF</a> ${inv?`<a class="btn" style="display:inline-flex;align-items:center;text-decoration:none;min-height:36px" href="#i-${esc(slug(inv.invoice_no))}">Invoice</a>`:''} ${canEdit()&&r.status==='needs entry'?`<button class="btn p" style="min-height:36px" data-enter="${r.id}">Enter invoice</button> <button class="btn" style="min-height:36px" data-retry="${r.id}">Retry</button> <button class="btn" style="min-height:36px" data-dismiss="${r.id}">Dismiss</button>`:''}</td></tr>`}).join('')}</tbody></table></div>`:'<div class="empty">Nothing yet. New PDFs saved in the Drive invoice folder appear here within a few minutes.</div>'}`;
+ const upd=async(id,patch,msg)=>{const {error}=await sb.from('inbox').update({...patch,updated_at:new Date().toISOString()}).eq('id',id);toast(error?'Could not update: '+error.message:msg);refresh()};
+ app.querySelectorAll('[data-retry]').forEach(b=>b.onclick=()=>upd(N(b.dataset.retry),{status:'new',attempts:0,message:'Queued for another try'},'Queued: the robot tries again within 5 minutes'));
+ app.querySelectorAll('[data-dismiss]').forEach(b=>b.onclick=()=>ask('Dismiss this file? It stays in Drive but is no longer listed as needing entry.','Dismiss',()=>upd(N(b.dataset.dismiss),{status:'dismissed'},'Dismissed')));
+ app.querySelectorAll('[data-enter]').forEach(b=>b.onclick=()=>{const r=L.find(x=>x.id===N(b.dataset.enter));newFrom=r;location.hash='new'});}
+
 /* ---------- users (admin) ---------- */
 async function viewUsers(){if(S.role!=='admin'){app.innerHTML='<div class="empty" style="margin-top:24px">Only an admin can manage users.</div>';return}
  app.innerHTML='<h2>Users</h2><p class="mut">Loading…</p>';
  const {data,error}=await sb.from('profiles').select('id,email,full_name,role,created_at').order('created_at');
  if(error){app.innerHTML=`<h2>Users</h2><div class="empty">${esc(error.message)}</div>`;return}
- app.innerHTML=`<h2>Users</h2><p class="mut" style="max-width:70ch">Add a login in Supabase (Authentication → Users → Add user). It appears here as a viewer; choose its role below. Admin: everything, including users. Editor: add and change invoices and vehicles. Viewer: look only.</p>
- <div class="scroll"><table class="stack"><thead><tr><th>Email</th><th>Name</th><th>Added</th><th>Role</th></tr></thead><tbody>${data.map(u=>`<tr><td>${esc(u.email)}</td><td>${esc(u.full_name||'—')}</td><td>${esc(fd(String(u.created_at).slice(0,10)))}</td><td><select data-u="${esc(u.id)}" style="width:auto" ${u.id===S.user.id?'disabled title="You cannot change your own role"':''}>${['admin','editor','viewer'].map(r=>`<option ${u.role===r?'selected':''}>${r}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div>`;
+ app.innerHTML=`<h2>Users</h2><p class="mut" style="max-width:70ch">Add a login in Supabase (Authentication → Users → Add user). It appears here as a viewer; choose its role below. Editor: add and change invoices and vehicles. Viewer: look only. Admin rights cannot be given from the app; that is done only in the Supabase dashboard.</p>
+ <div class="scroll"><table class="stack"><thead><tr><th>Email</th><th>Name</th><th>Added</th><th>Role</th></tr></thead><tbody>${data.map(u=>`<tr><td>${esc(u.email)}</td><td>${esc(u.full_name||'—')}</td><td>${esc(fd(String(u.created_at).slice(0,10)))}</td><td>${u.role==='admin'?'<b>admin</b>':`<select data-u="${esc(u.id)}" style="width:auto">${['editor','viewer'].map(r=>`<option ${u.role===r?'selected':''}>${r}</option>`).join('')}</select>`}</td></tr>`).join('')}</tbody></table></div>`;
  app.querySelectorAll('[data-u]').forEach(s=>s.onchange=async()=>{const {error}=await sb.from('profiles').update({role:s.value}).eq('id',s.dataset.u);toast(error?'Could not change: '+error.message:'Role changed')})}
 
 /* ---------- data (Supabase) ---------- */
@@ -329,7 +346,8 @@ function canEdit(){return S.role==='admin'||S.role==='editor'}
 async function q(p){const {data,error}=await p;if(error)throw error;return data}
 async function fetchAll(t){let out=[],from=0;for(;;){const d=await q(sb.from(t).select('*').range(from,from+999));out=out.concat(d);if(d.length<1000)return out;from+=1000}}
 async function loadAll(){
- const [cos,veh,jct,sets,invRows,lines,comps,finds]=await Promise.all([fetchAll('companies'),fetchAll('vehicles'),fetchAll('job_card_types'),fetchAll('settings'),fetchAll('invoices'),fetchAll('invoice_lines'),fetchAll('complaints'),fetchAll('advisor_findings')]);
+ const [cos,veh,jct,sets,invRows,lines,comps,finds,inbox]=await Promise.all([fetchAll('companies'),fetchAll('vehicles'),fetchAll('job_card_types'),fetchAll('settings'),fetchAll('invoices'),fetchAll('invoice_lines'),fetchAll('complaints'),fetchAll('advisor_findings'),fetchAll('inbox').catch(()=>[])]);
+ S.inbox=inbox;
  const C=Object.fromEntries(cos.map(c=>[c.id,c])),V=Object.fromEntries(veh.map(v=>[v.id,v]));
  const veh2={};for(const v of veh){const o=C[v.owner_company_id]||{};veh2[slug(v.reg)]={_id:v.id,reg:v.reg,make:v.make||'',model:v.model||'',chassis:v.chassis||'',engine:v.engine||'',sale_date:v.sale_date||'',owner:o.name||'',owner_gstin:o.gstin||'',driver:v.driver||'',warranty_months:v.warranty_months,warranty_km:v.warranty_km,pms_km:v.pms_km,pms_days:v.pms_days,notes:v.notes||''}}
  const by=g=>{const m={};for(const r of g)(m[r.invoice_id]=m[r.invoice_id]||[]).push(r);return m};const L=by(lines),Cm=by(comps),Fd=by(finds);
@@ -341,7 +359,7 @@ async function loadAll(){
  S.inv=inv2;S.veh=veh2;S.set={jc_types:Object.fromEntries(jct.map(j=>[j.code,j.label])),include_proforma:st.include_proforma!==false,pms_km:st.pms_km??null,pms_days:st.pms_days??null};
 }
 const CK='ledger-cache-v1';
-function writeCache(){try{localStorage.setItem(CK,JSON.stringify({at:Date.now(),user:S.user.id,inv:S.inv,veh:S.veh,set:S.set}))}catch(e){}}
+function writeCache(){try{localStorage.setItem(CK,JSON.stringify({at:Date.now(),user:S.user.id,inv:S.inv,veh:S.veh,set:S.set,inbox:S.inbox||[]}))}catch(e){}}
 function readCache(){try{const c=JSON.parse(localStorage.getItem(CK)||'null');return c&&S.user&&c.user===S.user.id?c:null}catch(e){return null}}
 let loading=false;
 async function refresh(){if(loading||!S.user)return;loading=true;$('#status').textContent='Updating…';
@@ -358,7 +376,7 @@ function showLogin(msg){S.user=null;S.loaded=false;document.body.classList.add('
 async function afterLogin(u){S.user=u;document.body.classList.remove('out');
  try{const p=await q(sb.from('profiles').select('role').eq('id',u.id).maybeSingle());S.role=p?.role||'viewer'}catch(e){S.role=(readCache()&&S.role)||'viewer'}
  $('#who').textContent=u.email+' · '+S.role;$('#navusers').hidden=S.role!=='admin';
- const c=readCache();if(c){S.inv=c.inv;S.veh=c.veh;S.set=c.set;S.loaded=true;route()}
+ const c=readCache();if(c){S.inv=c.inv;S.veh=c.veh;S.set=c.set;S.inbox=c.inbox||[];S.loaded=true;route()}
  await refresh()}
 $('#signout').onclick=async()=>{await sb.auth.signOut();try{localStorage.removeItem(CK)}catch(e){}showLogin('Signed out.')};
 $('#refresh').onclick=()=>refresh();
