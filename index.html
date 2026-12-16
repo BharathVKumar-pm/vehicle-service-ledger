@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vehicle service ledger</title>
+<meta name="description" content="Fleet service ledger: workshop invoices vehicle by vehicle with parts, labour, GST, periodic service, warranty, complaints and advisor findings.">
+<meta name="theme-color" content="#0b4f8a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1217);--ink:light-dark(#10131a,#e8ebf0);--mut:light-dark(#5a6270,#9aa3b2);--line:light-dark(#dde1e7,#262c36);--soft:light-dark(#f3f5f8,#171b22);--blue:light-dark(#0b4f8a,#5ea3e6);--band:light-dark(#0b4f8a,#0c2f52);--red:light-dark(#c1121f,#ff5a63);--ok:light-dark(#1d7a46,#4fc483);--warn:light-dark(#a15c00,#f0a43a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Barlow Condensed",Barlow,sans-serif;line-height:1.05;margin:0}
+h2{font-size:30px;margin:28px 0 12px}h3{font-size:21px;margin:0 0 8px}
+a{color:var(--blue)}button,input,select,textarea{font:inherit;color:inherit}
+.btn{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-weight:600}
+.btn.p{background:var(--blue);border-color:var(--blue);color:#fff}.btn.d{color:var(--red)}.btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+input,select,textarea{font-size:16px;padding:9px 10px;border:1px solid var(--line);border-radius:7px;background:var(--bg);width:100%}
+.wrap{max-width:1240px;margin:0 auto;padding:0 18px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px}th,td{padding:8px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{font-size:13px;color:var(--mut);font-weight:600;white-space:nowrap}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mut{color:var(--mut)}.tag{display:inline-block;font-size:12.5px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--soft);white-space:nowrap}.tag.r{background:var(--red);color:#fff}.tag.g{background:var(--ok);color:#fff}.tag.w{background:var(--warn);color:#fff}.tag.b{background:var(--blue);color:#fff}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:8em;margin-inline-start:-8.5em;color:var(--mut);font-size:12px}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body class="out">
+<style>
+header{background:var(--band);color:#fff}
+.hb{min-height:36px;padding:0 12px;border-radius:7px;border:1px solid rgba(255,255,255,.45);background:transparent;color:#fff;font-weight:600;cursor:pointer}
+.ub{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px}
+body.out nav,body.out .ub,body.out header label,body.out #status{display:none!important}
+.login{max-width:420px;margin:48px auto;border:1px solid var(--line);border-radius:12px;padding:24px}
+.login form{display:grid;gap:12px}.login label{display:grid;gap:4px;font-size:14px;color:var(--mut)}
+header .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px;padding-block:14px}
+header h1{font-size:30px;letter-spacing:.2px}
+nav{display:flex;gap:4px;overflow-x:auto;flex:1 1 420px}
+nav a{flex:none;color:#fff;text-decoration:none;padding:10px 12px;border-radius:7px;font-weight:600;white-space:nowrap;opacity:.82}
+nav a.on,nav a:hover{background:rgba(255,255,255,.14);opacity:1}
+#status{font-size:13px;opacity:.85}
+</style>
+<header><div class="wrap"><h1>Vehicle service ledger</h1>
+<nav id="nav"><a href="#fleet" data-r="fleet">Fleet</a><a href="#invoices" data-r="invoices">Invoices</a><a href="#parts" data-r="parts">Parts &amp; rates</a><a href="#labour" data-r="labour">Labour</a><a href="#gst" data-r="gst">GST</a><a href="#setup" data-r="setup">Setup</a><a href="#users" data-r="users" id="navusers" hidden>Users</a></nav>
+<label style="display:flex;align-items:center;gap:6px;font-size:13px">Company<select id="cof" style="width:auto;max-width:240px;padding:6px 8px;font-size:14px;background:#fff;color:#10131a"><option value="">All companies</option></select></label><span id="status">Starting…</span><span class="ub"><button class="hb" id="install" hidden>Install app</button><button class="hb" id="refresh" title="Reload data">Refresh</button><span id="who"></span><button class="hb" id="signout">Sign out</button></span></div></header>
+
+<style>
+.hero{background:var(--band);color:#fff;padding:6px 0 26px}
+.plate{display:inline-block;background:#fff;color:#111;border:3px solid #111;border-radius:6px;padding:4px 14px;font:700 34px/1 "Barlow Condensed",sans-serif;letter-spacing:2px}
+.hero .meta{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:10px;font-size:15px;opacity:.92}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:rgba(255,255,255,.18);border-radius:10px;overflow:hidden;margin-top:18px}
+.kpis div{background:var(--band);padding:12px 14px}.kpis b{display:block;font:700 30px/1.1 "Barlow Condensed",sans-serif}.kpis span{font-size:13px;opacity:.85}
+.hero svg{display:block;width:100%;margin-top:18px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:18px 28px}
+.card{border:1px solid var(--line);border-radius:10px;padding:16px}
+.bar{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1fr) auto;gap:10px;align-items:center;font-size:14px;margin:6px 0}
+.bar i{display:block;height:14px;background:var(--blue);border-radius:3px}.bar i.r{background:var(--red)}
+.prog{height:12px;background:var(--soft);border-radius:6px;overflow:hidden}.prog i{display:block;height:100%;background:var(--blue)}.prog i.r{background:var(--red)}
+.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:14px 0}
+.toolbar label{display:grid;gap:3px;font-size:13px;color:var(--mut);flex:1 1 150px}
+.empty{padding:28px;border:2px dashed var(--line);border-radius:10px;text-align:center;color:var(--mut)}
+.vcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:16px;margin-top:16px}
+.vcard{border:1px solid var(--line);border-radius:10px;padding:16px;text-decoration:none;color:inherit;display:block}
+.vcard:hover{border-color:var(--blue)}
+.vcard .plate{font-size:24px;border-width:2px}
+.dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:8px 20px;font-size:15px}
+.dl div span{display:block;font-size:12.5px;color:var(--mut)}
+.chk{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+tr.click{cursor:pointer}tr.click:hover td{background:var(--soft)}
+</style>
+<main id="app" class="wrap" style="padding-bottom:60px"><p class="mut" style="padding:40px 0">Opening the ledger…</p></main>
+
+<style>
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;padding:16px;z-index:9}
+#modal .box{background:var(--bg);border-radius:12px;max-width:460px;width:100%;padding:20px}
+#toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;display:none;z-index:10;font-weight:600}
+.ed td{padding:4px}.ed input,.ed select{padding:6px 7px;font-size:14px;min-width:64px}
+.ed td.code input{min-width:110px}.ed td.desc input{min-width:220px}
+.flist{display:grid;gap:8px}.frow{display:grid;grid-template-columns:minmax(0,1fr) 150px 120px 44px;gap:8px}
+@media(max-width:600px){.frow{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:10px 14px}
+.form label{display:grid;gap:3px;font-size:13px;color:var(--mut)}
+</style>
+<div id="modal" role="dialog" aria-modal="true"><div class="box" id="mbox"></div></div>
+<div id="toast" role="status"></div>
+
+<script src="vendor/supabase.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
