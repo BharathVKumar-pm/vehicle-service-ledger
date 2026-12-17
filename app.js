@@ -301,9 +301,22 @@ async function rpc(fn,p,msg){if(!canEdit()){toast('Your login can view only');re
 
 /* vehicle editor */
 function editVehicle(v){const x=v||{};const f=[['reg','Registration no'],['make','Make'],['model','Model'],['chassis','Chassis no'],['engine','Engine no'],['sale_date','Sale date','date'],['owner','Owner company'],['owner_gstin','Owner GSTIN'],['driver','Driver / contact'],['warranty_months','Vehicle warranty (months)','number'],['warranty_km','Vehicle warranty (km)','number'],['pms_km','Periodic service every (km)','number'],['pms_days','Periodic service every (days)','number']];
- modal(`<h3>${v?'Edit vehicle':'Add vehicle'}</h3><div class="form" style="max-height:60vh;overflow:auto;padding:2px">${f.map(([k,l,t])=>`<label>${l}<input data-k="${k}" type="${t||'text'}" value="${esc(x[k]??'')}" ${k==='reg'&&v?'readonly':''}></label>`).join('')}<label style="grid-column:1/-1">Notes<textarea data-k="notes" rows="2">${esc(x.notes||'')}</textarea></label></div><div class="toolbar" style="justify-content:flex-end"><button class="btn" id="mn">Cancel</button><button class="btn p" id="my">Save vehicle</button></div>`,b=>{
- b.querySelector('#mn').onclick=closeModal;b.querySelector('#my').onclick=async()=>{const d={...x};b.querySelectorAll('[data-k]').forEach(i=>{d[i.dataset.k]=i.type==='number'?(i.value===''?null:N(i.value)):i.value.trim()});d.reg=d.reg.toUpperCase().replace(/\s+/g,'');if(!d.reg){toast('Registration no is needed');return}
+ modal(`<h3>${v?'Edit vehicle':'Add vehicle'}</h3><div class="form" style="max-height:60vh;overflow:auto;padding:2px">${f.map(([k,l,t])=>`<label>${l}<input data-k="${k}" type="${t||'text'}" value="${esc(x[k]??'')}" ${k==='reg'&&v?'readonly':''}></label>`).join('')}<label style="grid-column:1/-1">Notes<textarea data-k="notes" rows="2">${esc(x.notes||'')}</textarea></label></div><div class="toolbar" style="justify-content:flex-end">${v&&v._id&&S.role==='admin'?'<button class="btn d" id="mdel" style="margin-right:auto">Delete vehicle</button>':''}<button class="btn" id="mn">Cancel</button><button class="btn p" id="my">Save vehicle</button></div>`,b=>{
+ b.querySelector('#mn').onclick=closeModal;const md=b.querySelector('#mdel');if(md)md.onclick=()=>deleteVehicle(v);b.querySelector('#my').onclick=async()=>{const d={...x};b.querySelectorAll('[data-k]').forEach(i=>{d[i.dataset.k]=i.type==='number'?(i.value===''?null:N(i.value)):i.value.trim()});d.reg=d.reg.toUpperCase().replace(/\s+/g,'');if(!d.reg){toast('Registration no is needed');return}
   if(await rpc('save_vehicle',d,'Vehicle saved')!=null){closeModal();await refresh();if(!v)location.hash='v-'+slug(d.reg)}}})}
+
+/* delete a vehicle: admin only, and only once nothing else points at it */
+function deleteVehicle(v){if(S.role!=='admin'){toast('Only an admin can delete a vehicle');return}
+ const k=slug(v.reg),same=r=>slug(r.reg)===k;
+ const nInv=Object.values(S.inv||{}).filter(same).length,nEst=(S.est||[]).filter(same).length,nFuel=(S.fuel||[]).filter(same).length,nWc=(S.wc||[]).filter(same).length;
+ const left=[[nInv,'invoice'],[nEst,'estimate'],[nFuel,'fuel entry','fuel entries'],[nWc,'warranty claim']].filter(x=>x[0]).map(([n,a,b])=>n+' '+(n===1?a:(b||a+'s')));
+ closeModal();
+ if(left.length){modal(`<h3>${esc(v.reg)} can't be deleted yet</h3><p>It still has ${esc(left.join(', '))}. Delete those first, then delete the vehicle.</p><div class="toolbar" style="justify-content:flex-end"><button class="btn p" id="my">OK</button></div>`,b=>{b.querySelector('#my').onclick=closeModal});return}
+ ask(`Delete vehicle ${v.reg}? This cannot be undone.`,'Delete',async()=>{if(!navigator.onLine){toast('You are offline. Connect to delete.');return}
+  const {data,error}=await sb.from('vehicles').delete().eq('id',v._id).select('id');
+  if(error){toast('Could not delete: '+error.message);return}
+  if(!data||!data.length){toast('Could not delete: the database did not allow it for your login');return}
+  toast('Vehicle deleted');delete S.veh[k];location.hash='fleet';refresh()})}
 
 /* invoice editor */
 const blankLine=k=>({id:'L'+Math.random().toString(36).slice(2,8),kind:k||'Spare',code:'',desc:'',hsn:k==='Labour'?'998714':'',rate:18,qty:1,uom:k==='Labour'?'JOB':'NOS',unit:0,disc:0,taxable:0,cgst:0,sgst:0,igst:0,cess:0,total:0,cover:'Paid',cat:'',wty_months:null,wty_km:null});
